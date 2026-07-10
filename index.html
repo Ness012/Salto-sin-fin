@@ -1,0 +1,896 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Salto Sin Fin</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color: transparent; user-select:none; -webkit-user-select:none; }
+  html, body {
+    width:100%; height:100%; overflow:hidden;
+    background:#0d1b2a;
+    touch-action:none;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+  #wrap { position:fixed; inset:0; }
+  canvas { position:absolute; top:0; left:0; width:100%; height:100%; display:block; }
+
+  #hud {
+    position:absolute; top:0; left:0; right:0;
+    padding: max(14px, env(safe-area-inset-top)) 18px 10px;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    pointer-events:none;
+    color:#fff; font-weight:700;
+  }
+  #score { font-size:28px; text-shadow:0 2px 6px rgba(0,0,0,0.4); }
+  #best { font-size:13px; opacity:0.75; font-weight:600; margin-top:2px; }
+  #combo {
+    font-size:15px; font-weight:800; color:#ffd400;
+    text-shadow:0 2px 6px rgba(0,0,0,0.5);
+    opacity:0; transform: scale(0.8); transition: opacity 0.15s, transform 0.15s;
+  }
+  #combo.show { opacity:1; transform: scale(1); }
+  #muteBtn {
+    pointer-events:auto;
+    background:rgba(255,255,255,0.12); border:1.5px solid rgba(255,255,255,0.3);
+    border-radius:50%; width:38px; height:38px; font-size:17px;
+    display:flex; align-items:center; justify-content:center;
+    color:#fff;
+  }
+  #muteBtn:active { transform:scale(0.92); }
+
+  .overlay {
+    position:absolute; inset:0;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    background:linear-gradient(180deg, rgba(13,27,42,0.55), rgba(13,27,42,0.92));
+    color:#fff; text-align:center; padding:24px;
+  }
+  .overlay.hidden { display:none; }
+  .title {
+    font-size:42px; font-weight:900; margin-bottom:6px;
+    background:linear-gradient(90deg,#ffd400,#ff7a00);
+    -webkit-background-clip:text; background-clip:text; color:transparent;
+    letter-spacing:-1px;
+  }
+  .subtitle { font-size:15px; opacity:0.85; margin-bottom:34px; max-width:280px; line-height:1.5; }
+  .bigstat { font-size:52px; font-weight:900; margin-bottom:2px; }
+  .smallstat { font-size:14px; opacity:0.75; margin-bottom:30px; }
+  .newbest {
+    display:inline-block; background:#ffd400; color:#0d1b2a; font-weight:800;
+    font-size:12px; padding:4px 12px; border-radius:20px; margin-bottom:20px;
+    letter-spacing:0.5px;
+  }
+  .btn {
+    background:linear-gradient(180deg,#4ade80,#22c55e);
+    color:#08331a; border:none; font-weight:800; font-size:18px;
+    padding:16px 46px; border-radius:50px; box-shadow:0 6px 0 #16863f, 0 8px 20px rgba(0,0,0,0.35);
+    letter-spacing:0.3px;
+  }
+  .btn:active { transform:translateY(4px); box-shadow:0 2px 0 #16863f; }
+
+  #chargebar-wrap {
+    position:absolute; left:50%; bottom:max(34px, env(safe-area-inset-bottom)); transform:translateX(-50%);
+    width:min(240px, 60vw); height:16px; border-radius:10px;
+    background:rgba(255,255,255,0.15); border:2px solid rgba(255,255,255,0.35);
+    overflow:hidden; opacity:0; transition:opacity 0.12s;
+    pointer-events:none;
+  }
+  #chargebar-wrap.show { opacity:1; }
+  #chargebar {
+    height:100%; width:0%;
+    background:linear-gradient(90deg,#4ade80,#ffd400,#ff3b30);
+    border-radius:10px 0 0 10px;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game"></canvas>
+
+  <div id="hud">
+    <div>
+      <div id="score">0</div>
+      <div id="best">Mejor: 0 m</div>
+    </div>
+    <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px;">
+      <button id="muteBtn" aria-label="Silenciar">🔊</button>
+      <div id="combo">COMBO x0</div>
+    </div>
+  </div>
+
+  <div id="chargebar-wrap"><div id="chargebar"></div></div>
+
+  <div class="overlay" id="startScreen">
+    <div class="title">SALTO<br>SIN FIN</div>
+    <div class="subtitle">Mantén pulsado para cargar el salto.<br>Suelta para saltar.<br>Aterriza en el centro para combo perfecto.</div>
+    <button class="btn" id="startBtn">JUGAR</button>
+  </div>
+
+  <div class="overlay hidden" id="gameOverScreen">
+    <div id="newBestBadge" class="newbest" style="display:none;">¡NUEVO RÉCORD!</div>
+    <div class="bigstat" id="finalHeight">0 m</div>
+    <div class="smallstat" id="finalBest">Mejor: 0 m</div>
+    <button class="btn" id="retryBtn">REINTENTAR</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const startScreen = document.getElementById('startScreen');
+  const gameOverScreen = document.getElementById('gameOverScreen');
+  const scoreEl = document.getElementById('score');
+  const bestEl = document.getElementById('best');
+  const comboEl = document.getElementById('combo');
+  const chargeBarWrap = document.getElementById('chargebar-wrap');
+  const chargeBar = document.getElementById('chargebar');
+  const finalHeightEl = document.getElementById('finalHeight');
+  const finalBestEl = document.getElementById('finalBest');
+  const newBestBadge = document.getElementById('newBestBadge');
+  const muteBtn = document.getElementById('muteBtn');
+
+  // ---------- audio (all synthesized, no external files) ----------
+  let actx = null;
+  let masterGain, sfxGain, musicGain;
+  let musicStarted = false;
+  let muted = false;
+  try { muted = localStorage.getItem('saltoSinFin_muted') === '1'; } catch(e){}
+
+  function updateMuteIcon(){
+    muteBtn.textContent = muted ? '🔇' : '🔊';
+  }
+  updateMuteIcon();
+
+  function initAudio(){
+    if (actx) {
+      if (actx.state === 'suspended') actx.resume();
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    actx = new AC();
+    if (actx.state === 'suspended') actx.resume();
+    masterGain = actx.createGain();
+    masterGain.gain.value = muted ? 0 : 1;
+    masterGain.connect(actx.destination);
+    sfxGain = actx.createGain();
+    sfxGain.gain.value = 0.5;
+    sfxGain.connect(masterGain);
+    musicGain = actx.createGain();
+    musicGain.gain.value = 0.16;
+    musicGain.connect(masterGain);
+    startMusic();
+  }
+
+  muteBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    initAudio();
+    muted = !muted;
+    if (masterGain) masterGain.gain.setTargetAtTime(muted ? 0 : 1, actx.currentTime, 0.05);
+    updateMuteIcon();
+    try { localStorage.setItem('saltoSinFin_muted', muted ? '1' : '0'); } catch(e){}
+  });
+
+  // simple synthesized tone with an exponential decay envelope
+  function tone(freq, dur, type, gainAmt, glideTo, delay){
+    if (!actx || !sfxGain) return;
+    const t0 = actx.currentTime + (delay||0);
+    const osc = actx.createOscillator();
+    osc.type = type || 'sine';
+    osc.frequency.setValueAtTime(freq, t0);
+    if (glideTo) osc.frequency.exponentialRampToValueAtTime(glideTo, t0 + dur);
+    const g = actx.createGain();
+    g.gain.setValueAtTime(gainAmt || 0.2, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    osc.connect(g); g.connect(sfxGain);
+    osc.start(t0); osc.stop(t0 + dur + 0.02);
+  }
+
+  // short filtered noise burst, used for thuds/cracks
+  function noiseBurst(dur, gainAmt, filterFreq, delay){
+    if (!actx || !sfxGain) return;
+    const t0 = actx.currentTime + (delay||0);
+    const bufferSize = Math.floor(actx.sampleRate * dur);
+    const buffer = actx.createBuffer(1, bufferSize, actx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i=0;i<bufferSize;i++) data[i] = (Math.random()*2-1) * (1 - i/bufferSize);
+    const src = actx.createBufferSource();
+    src.buffer = buffer;
+    const filt = actx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.value = filterFreq || 1200;
+    const g = actx.createGain();
+    g.gain.setValueAtTime(gainAmt || 0.3, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(filt); filt.connect(g); g.connect(sfxGain);
+    src.start(t0);
+  }
+
+  function sfxJump(chargeAmt){
+    // higher charge -> slightly higher-pitched, punchier whoosh
+    const base = 260 + (chargeAmt||0.5)*90;
+    tone(base, 0.14, 'square', 0.16, base*2.1);
+  }
+  function sfxLand(perfect){
+    noiseBurst(0.09, 0.28, 900);
+    tone(perfect ? 140 : 110, 0.11, 'sine', 0.22, perfect ? 90 : 55);
+    if (perfect){
+      tone(880, 0.16, 'triangle', 0.15, 1180, 0.02);
+      tone(1180, 0.14, 'triangle', 0.10, 1180, 0.09);
+    }
+  }
+  function sfxBreak(){
+    noiseBurst(0.16, 0.25, 2200);
+    tone(180, 0.14, 'sawtooth', 0.1, 70);
+  }
+  function sfxGameOver(){
+    tone(340, 0.5, 'sawtooth', 0.18, 70);
+    tone(220, 0.5, 'sine', 0.14, 55, 0.08);
+  }
+
+  // ---------- ambient background music (catchy looping arpeggio) ----------
+  function startMusic(){
+    if (musicStarted || !actx) return;
+    musicStarted = true;
+    const bpm = 132;
+    const stepDur = 60 / bpm / 2; // eighth notes
+    // A minor pentatonic-ish hook, catchy and unobtrusive
+    const bass  = [110, null, 110, null, 82.41, null, 98, null, 110, null, 110, null, 130.81, null, 98, null];
+    const lead  = [null, 440, 523.25, 440, null, 392, 440, null, null, 523.25, 587.33, 523.25, null, 440, 392, null];
+    let step = 0;
+    let nextTime = actx.currentTime + 0.1;
+
+    function scheduleStep(i, t){
+      const b = bass[i % bass.length];
+      if (b){
+        const g = actx.createGain();
+        g.gain.setValueAtTime(0.22, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + stepDur*0.9);
+        const o = actx.createOscillator();
+        o.type = 'triangle'; o.frequency.setValueAtTime(b, t);
+        o.connect(g); g.connect(musicGain);
+        o.start(t); o.stop(t + stepDur);
+      }
+      const l = lead[i % lead.length];
+      if (l){
+        const g = actx.createGain();
+        g.gain.setValueAtTime(0.14, t);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + stepDur*1.6);
+        const o = actx.createOscillator();
+        o.type = 'sine'; o.frequency.setValueAtTime(l, t);
+        o.connect(g); g.connect(musicGain);
+        o.start(t); o.stop(t + stepDur*1.7);
+      }
+    }
+
+    function scheduler(){
+      if (!actx) return;
+      while (nextTime < actx.currentTime + 0.15){
+        scheduleStep(step, nextTime);
+        nextTime += stepDur;
+        step++;
+      }
+    }
+    setInterval(scheduler, 60);
+  }
+
+  let DPR = Math.min(window.devicePixelRatio || 1, 2.5);
+  let W = 0, H = 0;
+
+  function resize(){
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W * DPR;
+    canvas.height = H * DPR;
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------- persistence ----------
+  let bestHeight = 0;
+  try {
+    const saved = localStorage.getItem('saltoSinFin_best');
+    if (saved) bestHeight = parseFloat(saved) || 0;
+  } catch(e) {}
+  function saveBest(v){
+    try { localStorage.setItem('saltoSinFin_best', String(v)); } catch(e) {}
+  }
+  bestEl.textContent = 'Mejor: ' + Math.floor(bestHeight) + ' m';
+
+  // ---------- constants ----------
+  const GRAVITY = 0.38;
+  const MIN_VY = -8.5;
+  const MAX_VY = -17.5;
+  const CHARGE_MAX_MS = 620;
+  const PLAYER_SIZE = 34;
+  const PERFECT_RATIO = 0.28; // fraction of platform half-width considered "perfect"
+  const PX_PER_METER = 42;
+  const FALL_MARGIN = 90;
+
+  // ---------- state ----------
+  let state = 'start'; // start | playing | gameover
+  let player, platforms, camOffset, driftDir, charging, chargeStartT, score, comboCount, comboTimer, highestGenY, minWorldY, particles, shakeT;
+
+  function resetGame(){
+    const groundY = H - 90;
+    player = {
+      x: W/2 - PLAYER_SIZE/2,
+      y: groundY - PLAYER_SIZE,
+      w: PLAYER_SIZE, h: PLAYER_SIZE,
+      vx: 0, vy: 0,
+      grounded: true,
+      squash: 0
+    };
+    platforms = [
+      { x: W/2 - 55, y: groundY, w: 110, h: 20, type:'normal', vx:0, range:0, baseX:0, breaking:false, breakT:0, id:0, seq:0 }
+    ];
+    camOffset = 0;
+    driftDir = 1;
+    charging = false;
+    chargeStartT = 0;
+    score = 0;
+    comboCount = 0;
+    comboTimer = 0;
+    highestGenY = groundY;
+    minWorldY = groundY;
+    particles = [];
+    shakeT = 0;
+    seqCounter = 0;
+    lastPlatCenterX = null;
+    typeStreak = { vmoving: 0, break: 0, moving: 0 };
+    player.onPlatform = platforms[0];
+    generateAheadOf(groundY);
+  }
+
+  let platIdCounter = 1;
+  let seqCounter = 0;
+  let typeStreak = { vmoving: 0, break: 0, moving: 0 }; // platforms since each type last appeared
+  let lastPlatCenterX = null; // tracks x-center of most recently generated platform
+  const STEP_METERS = 50; // difficulty advances in steps every 50m, not continuously
+  const MAX_TIER = 8;      // difficulty saturates at tier 8 (~400m)
+  function tierAt(heightM){
+    return Math.min(MAX_TIER, Math.floor(heightM / STEP_METERS));
+  }
+  function difficultyAt(heightM){
+    return tierAt(heightM) / MAX_TIER; // 0 -> 1, in fixed steps
+  }
+
+  // Fixed jump angle: horizontal speed is always this fraction of the vertical
+  // launch speed, for every charge amount. Only the magnitude (power) changes
+  // with charge -- the shape/angle of the arc never does.
+  const AIM_RATIO = 0.22;
+
+  function vy0For(amt){
+    return MIN_VY + (MAX_VY - MIN_VY) * amt;
+  }
+  function vx0For(amt){
+    return AIM_RATIO * Math.abs(vy0For(amt));
+  }
+  // Time for a projectile launched with vy0 (negative = upward) to fall back
+  // through a point 'gap' px above the launch height. Returns null if the
+  // charge isn't strong enough to reach that height at all.
+  function projectileTimeToY(vy0, gap){
+    const disc = vy0*vy0 - 2*GRAVITY*gap;
+    if (disc < 0) return null;
+    return (-vy0 + Math.sqrt(disc)) / GRAVITY;
+  }
+  function maxVerticalReach(){
+    return (MAX_VY*MAX_VY) / (2*GRAVITY);
+  }
+
+  // Given a desired charge amount, compute the (verticalGap, horizontalDist)
+  // pair that a fixed-angle jump at that exact charge would land on. Building
+  // platforms from this ensures every platform is reachable by charging to
+  // (approximately) that specific amount.
+  function placementForCharge(amt, gapFraction){
+    const vy0 = vy0For(amt);
+    const maxReach = (vy0*vy0) / (2*GRAVITY);
+    const gap = maxReach * gapFraction;
+    const tLand = projectileTimeToY(vy0, gap);
+    const vx0 = vx0For(amt);
+    const dist = vx0 * tLand;
+    return { gap, dist };
+  }
+
+  // How long (in frames) a breakable platform should hold before giving way,
+  // based on how much charge the player needs to reach the next platform.
+  // Far/high next platforms need a fuller charge, so they get more grace time.
+  const MIN_BREAK_FRAMES = 40;   // ~667ms floor, always enough to react
+  const REACTION_FRAMES = 20;    // ~333ms buffer on top of required charge time
+  function breakGraceFrames(p){
+    const target = platforms.find(t => t.seq === p.seq + 1);
+    let base;
+    if (!target){
+      base = MIN_BREAK_FRAMES;
+    } else {
+      const gap = p.y - target.y;
+      if (gap <= 0){
+        base = MIN_BREAK_FRAMES;
+      } else {
+        const vy0Needed = -Math.sqrt(Math.max(0, 2*GRAVITY*gap));
+        let amtMin = (vy0Needed - MIN_VY) / (MAX_VY - MIN_VY);
+        amtMin = Math.max(0, Math.min(1, amtMin));
+        const neededMs = amtMin * CHARGE_MAX_MS;
+        const neededFrames = neededMs * 0.06; // ms -> ~frame units at 60fps
+        base = Math.max(MIN_BREAK_FRAMES, neededFrames + REACTION_FRAMES);
+      }
+    }
+    // at the very start of the climb, breakable platforms are 50% more
+    // forgiving; that bonus fades away as difficulty ramps up, so at max
+    // difficulty (t=1) the grace time matches the base value exactly
+    const heightM = Math.max(0, (player.startY - p.y) / PX_PER_METER);
+    const t = difficultyAt(heightM);
+    const multiplier = 1.5 - 0.5*t;
+    return base * multiplier;
+  }
+
+  function generateAheadOf(fromY){
+    if (lastPlatCenterX === null){
+      const first = platforms[platforms.length-1];
+      lastPlatCenterX = first.x + first.w/2;
+    }
+    // generate platforms upward until highestGenY is far enough above player's reach window
+    while (highestGenY > fromY - 2600) {
+      const heightM = Math.max(0, (player ? (player.startY||fromY) - highestGenY : 0) / PX_PER_METER);
+      const tier = tierAt(heightM);
+      const t = difficultyAt(heightM);
+
+      // pick a target charge amount for this jump (higher difficulty biases
+      // toward needing more power / more precision), then derive the exact
+      // gap+distance a fixed-angle arc at that charge would land at
+      const amtLow = 0.38 + t*0.12;
+      const amtTarget = amtLow + Math.random()*(0.95 - amtLow);
+      const gapFraction = 0.55 + Math.random()*0.3; // land partway down the arc, not right at its peak
+      const { gap, dist } = placementForCharge(amtTarget, gapFraction);
+
+      const newY = highestGenY - gap;
+
+      // platform size shrinks in visible steps every STEP_METERS, not gradually
+      const baseWidth = 100 - t*45; // steps from 100 down to 55
+      const width = Math.max(50, baseWidth + (Math.random()*16-8));
+
+      let dir = Math.random() < 0.5 ? -1 : 1;
+      let centerX = lastPlatCenterX + dir*dist;
+      const lo = width/2 + 6, hi = W - width/2 - 6;
+      if (centerX < lo || centerX > hi){
+        // flip direction instead of clamping, to preserve the exact distance
+        dir = -dir;
+        centerX = lastPlatCenterX + dir*dist;
+        centerX = Math.max(lo, Math.min(hi, centerX));
+      }
+      const x = centerX - width/2;
+
+      // each hazard type starts around 25% right when it unlocks, then its
+      // odds keep climbing the further you get past that point (up to a
+      // cap), eating into the share of plain "normal" platforms
+      function hazardWeight(unlockM){
+        if (heightM < unlockM) return 0;
+        const progress = Math.min(1, (heightM - unlockM) / 260);
+        return 0.25 + progress * 0.20; // grows from 0.25 up to 0.45
+      }
+      const weights = {
+        normal: 0.25,
+        vmoving: hazardWeight(50),
+        break: hazardWeight(100),
+        moving: hazardWeight(140)
+      };
+
+      // pity system: don't let an unlocked type go too long without showing
+      // up at all (pure randomness can otherwise produce long dry streaks)
+      const PITY_LIMIT = 10;
+      let type = null;
+      if (heightM >= 140 && typeStreak.moving >= PITY_LIMIT) type = 'moving';
+      else if (heightM >= 100 && typeStreak.break >= PITY_LIMIT) type = 'break';
+      else if (heightM >= 50 && typeStreak.vmoving >= PITY_LIMIT) type = 'vmoving';
+
+      if (!type){
+        const totalWeight = weights.normal + weights.vmoving + weights.break + weights.moving;
+        let roll = Math.random() * totalWeight;
+        type = 'normal';
+        for (const key of ['normal','vmoving','break','moving']){
+          if (roll < weights[key]){ type = key; break; }
+          roll -= weights[key];
+        }
+      }
+
+      for (const k of ['vmoving','break','moving']){
+        typeStreak[k] = (type === k) ? 0 : typeStreak[k] + 1;
+      }
+
+      const plat = {
+        id: platIdCounter++,
+        seq: ++seqCounter,
+        x, y:newY, w:width, h:18,
+        type,
+        vx: type==='moving' ? (1.6 + t*1.8) * 0.7 * (Math.random()<0.5?-1:1) : 0,
+        range: type==='moving' ? (35 + Math.random()*55) : 0,
+        vy: type==='vmoving' ? (1.2 + t*1.6) * (Math.random()<0.5?-1:1) : 0,
+        rangeV: type==='vmoving' ? (25 + Math.random()*45) : 0,
+        moveProgress: 0,
+        moveProgressV: 0,
+        beltPhase: 0,
+        breaking:false, breakT:0
+      };
+      platforms.push(plat);
+      highestGenY = newY;
+      lastPlatCenterX = centerX;
+    }
+    // cleanup platforms that have scrolled below the visible camera view;
+    // based on the camera itself (not player.y) so an old platform can never
+    // linger below the screen acting as an accidental safety net
+    const visibleBottomWorldY = H + camOffset;
+    const cutoff = visibleBottomWorldY + FALL_MARGIN + 60;
+    platforms = platforms.filter(p => p.y < cutoff);
+  }
+
+  // ---------- input ----------
+  function startCharge(){
+    if (state === 'start') { beginGame(); return; }
+    if (state !== 'playing') return;
+    if (!player.grounded) return;
+    charging = true;
+    chargeStartT = performance.now();
+    chargeBarWrap.classList.add('show');
+  }
+  function releaseCharge(){
+    if (!charging) return;
+    charging = false;
+    chargeBarWrap.classList.remove('show');
+    chargeBar.style.width = '0%';
+    if (state !== 'playing' || !player.grounded) return;
+    const held = performance.now() - chargeStartT;
+    const amt = Math.max(0, Math.min(1, held / CHARGE_MAX_MS));
+    doJump(amt);
+  }
+
+  function doJump(amt){
+    const vy0 = vy0For(amt);
+    const speed = vx0For(amt);
+
+    // aim toward whichever side the next platform is on; magnitude is fixed
+    // by the charge amount alone, so the arc's angle never changes
+    let dir = driftDir;
+    const currentPlat = player.onPlatform;
+    if (currentPlat){
+      const target = platforms.find(p => p.seq === currentPlat.seq + 1);
+      if (target){
+        const playerCenterX = player.x + player.w/2;
+        const targetCenterX = target.x + target.w/2;
+        const dx = targetCenterX - playerCenterX;
+        if (Math.abs(dx) > 4) dir = dx > 0 ? 1 : -1;
+      }
+    }
+    driftDir = dir;
+
+    player.vy = vy0;
+    player.vx = dir * speed;
+    player.grounded = false;
+    player.onPlatform = null;
+    player.squash = -0.35;
+    sfxJump(amt);
+  }
+
+  canvas.addEventListener('touchstart', e => { e.preventDefault(); initAudio(); startCharge(); }, {passive:false});
+  canvas.addEventListener('touchend', e => { e.preventDefault(); releaseCharge(); }, {passive:false});
+  canvas.addEventListener('touchcancel', e => { e.preventDefault(); releaseCharge(); }, {passive:false});
+  canvas.addEventListener('mousedown', e => { initAudio(); startCharge(); });
+  window.addEventListener('mouseup', e => { releaseCharge(); });
+
+  document.getElementById('startBtn').addEventListener('click', () => { initAudio(); beginGame(); });
+  document.getElementById('retryBtn').addEventListener('click', () => { initAudio(); beginGame(); });
+
+  function beginGame(){
+    startScreen.classList.add('hidden');
+    gameOverScreen.classList.add('hidden');
+    state = 'playing';
+    resetGame();
+    player.startY = player.y;
+  }
+
+  function vibrate(ms){
+    if (navigator.vibrate) { try{ navigator.vibrate(ms); }catch(e){} }
+  }
+
+  function spawnParticles(x,y,color,count){
+    for(let i=0;i<count;i++){
+      particles.push({
+        x, y, vx:(Math.random()-0.5)*4, vy:-Math.random()*3-1,
+        life:1, color
+      });
+    }
+  }
+
+  // ---------- update ----------
+  let lastT = performance.now();
+  function update(dt){
+    if (state !== 'playing') return;
+
+    let chargeAmtNow = 0;
+    if (charging){
+      const held = performance.now() - chargeStartT;
+      chargeAmtNow = Math.max(0, Math.min(1, held/CHARGE_MAX_MS));
+      chargeBar.style.width = (chargeAmtNow*100).toFixed(0)+'%';
+    }
+
+    // vertical-moving platforms actually move in the world, whether or not
+    // the player is currently on them; if grounded on one, carry the player.
+    // horizontal ('moving') platforms stay put, but their belt animation
+    // keeps scrolling continuously in the current direction.
+    for (const p of platforms){
+      if (p.type === 'vmoving'){
+        const dy = p.vy * dt;
+        p.y += dy;
+        p.moveProgressV += dy;
+        if (Math.abs(p.moveProgressV) > p.rangeV){ p.vy *= -1; p.moveProgressV = Math.sign(p.moveProgressV)*p.rangeV; }
+        if (player.grounded && player.onPlatform === p) player.y += dy;
+      } else if (p.type === 'moving'){
+        p.beltPhase += p.vx * dt * 0.5;
+      }
+    }
+
+    if (player.grounded){
+      const plat = player.onPlatform;
+      if (plat && plat.type === 'moving'){
+        const dx = plat.vx * dt;
+        player.x += dx;
+        plat.moveProgress += dx;
+        if (Math.abs(plat.moveProgress) > plat.range){
+          plat.vx *= -1;
+          plat.moveProgress = Math.sign(plat.moveProgress) * plat.range;
+        }
+        // slid off the edge of the platform -> start falling
+        if (player.x + player.w < plat.x || player.x > plat.x + plat.w){
+          player.grounded = false;
+          player.onPlatform = null;
+        }
+      }
+      if (charging){
+        // stretch taller the more power is charged, as visual feedback for the bar
+        player.squash = chargeAmtNow * 0.55;
+      } else {
+        if (player.squash < 0) player.squash = Math.min(0, player.squash + dt*0.06);
+        else if (player.squash > 0) player.squash = Math.max(0, player.squash - dt*0.06);
+      }
+    } else {
+      player.vy += GRAVITY * dt;
+      player.y += player.vy * dt;
+      player.x += player.vx * dt;
+
+      if (player.x < 0){ player.x = 0; player.vx *= -1; }
+      if (player.x + player.w > W){ player.x = W - player.w; player.vx *= -1; }
+
+      if (player.squash < 0.15) player.squash += dt*0.02;
+
+      // collision check when falling
+      if (player.vy > 0){
+        for (const p of platforms){
+          if (p.breaking) continue;
+          const pxCenter = player.x + player.w/2;
+          const withinX = pxCenter > p.x - 7 && pxCenter < p.x + p.w + 7;
+          // account for the platform's own vertical motion too (not just the
+          // player's), otherwise a platform moving away this same frame can
+          // let the player's fall "tunnel" through without registering
+          const platPrevY = p.type === 'vmoving' ? p.y - p.vy*dt : p.y;
+          const prevBottom = player.y + player.h - player.vy*dt;
+          const currBottom = player.y + player.h;
+          const crossing = prevBottom <= platPrevY + 1 && currBottom >= p.y - 1;
+          if (withinX && crossing){
+            // land
+            player.y = p.y - player.h;
+            player.vy = 0;
+            player.vx = 0;
+            player.grounded = true;
+            player.onPlatform = p;
+            player.squash = 0.4;
+
+            const center = p.x + p.w/2;
+            const dist = Math.abs(pxCenter - center);
+            const perfect = dist < p.w * PERFECT_RATIO;
+
+            if (perfect){
+              comboCount++;
+              score += 10 + comboCount*5;
+              spawnParticles(pxCenter, p.y, '#ffd400', 10);
+              vibrate(22);
+              comboEl.textContent = 'COMBO x'+comboCount;
+              comboEl.classList.add('show');
+              comboTimer = 60;
+              sfxLand(true);
+            } else {
+              comboCount = 0;
+              score += 10;
+              vibrate(10);
+              comboTimer = 0;
+              comboEl.classList.remove('show');
+              sfxLand(false);
+            }
+
+            if (p.y < minWorldY) minWorldY = p.y;
+
+            if (p.type === 'break'){
+              p.breaking = true;
+              p.breakT = 0;
+              p.breakLimit = breakGraceFrames(p);
+              sfxBreak();
+            }
+            break;
+          }
+        }
+      }
+
+      if (player.y < minWorldY) minWorldY = player.y;
+
+      // fell off bottom
+      const screenY = player.y - camOffset;
+      if (screenY > H + FALL_MARGIN){
+        gameOver();
+        return;
+      }
+    }
+
+    // breaking platforms countdown
+    for (const p of platforms){
+      if (p.breaking){
+        p.breakT += dt;
+        const limit = p.breakLimit || 40;
+        if (p.breakT > limit && player.onPlatform === p){
+          // platform gives way if still standing
+          player.grounded = false;
+          player.onPlatform = null;
+        }
+      }
+    }
+    platforms = platforms.filter(p => !(p.breaking && p.breakT > (p.breakLimit||40) + 10));
+
+    // camera
+    const desiredCam = player.y - H*0.52;
+    if (desiredCam < camOffset) camOffset = desiredCam;
+
+    generateAheadOf(player.y);
+
+    // particles
+    for (const pt of particles){
+      pt.x += pt.vx*dt; pt.y += pt.vy*dt; pt.vy += 0.15*dt; pt.life -= 0.035*dt;
+    }
+    particles = particles.filter(p=>p.life>0);
+
+    if (comboTimer > 0){
+      comboTimer -= dt;
+      if (comboTimer <= 0) comboEl.classList.remove('show');
+    }
+
+    // score display uses height climbed
+    const heightM = Math.max(0, (player.startY - minWorldY)/PX_PER_METER);
+    scoreEl.textContent = Math.floor(heightM) + ' m';
+  }
+
+  function gameOver(){
+    state = 'gameover';
+    const heightM = Math.floor(Math.max(0, (player.startY - minWorldY)/PX_PER_METER));
+    let isNew = false;
+    if (heightM > bestHeight){ bestHeight = heightM; saveBest(bestHeight); isNew = true; }
+    finalHeightEl.textContent = heightM + ' m';
+    finalBestEl.textContent = 'Mejor: ' + Math.floor(bestHeight) + ' m';
+    newBestBadge.style.display = isNew ? 'inline-block' : 'none';
+    bestEl.textContent = 'Mejor: ' + Math.floor(bestHeight) + ' m';
+    comboEl.classList.remove('show');
+    chargeBarWrap.classList.remove('show');
+    vibrate([20,40,20]);
+    sfxGameOver();
+    gameOverScreen.classList.remove('hidden');
+  }
+
+  // ---------- draw ----------
+  function draw(){
+    ctx.clearRect(0,0,W,H);
+
+    // sky gradient
+    const grad = ctx.createLinearGradient(0,0,0,H);
+    grad.addColorStop(0, '#1b2a4a');
+    grad.addColorStop(1, '#0d1b2a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0,0,W,H);
+
+    if (state === 'start') return;
+
+    ctx.save();
+    ctx.translate(0, -camOffset);
+
+    // platforms
+    for (const p of platforms){
+      const sy = p.y;
+      if (sy - camOffset > H + 40 || sy - camOffset < -40) continue;
+      let color = '#4ade80';
+      if (p.type === 'moving') color = '#38bdf8';
+      if (p.type === 'vmoving') color = '#a0652e';
+      if (p.type === 'break') color = p.breaking ? '#ff5c5c' : '#f97316';
+      ctx.fillStyle = color;
+      const alpha = p.breaking ? Math.max(0, 1 - p.breakT/((p.breakLimit||40)+10)) : 1;
+      ctx.globalAlpha = alpha;
+      roundRect(ctx, p.x, sy, p.w, p.h, 7);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+
+      // scrolling belt arrows -- only on horizontal (blue) platforms, since
+      // those are the ones that actually drag the character sideways
+      if (p.type === 'moving'){
+        const dir = p.vx >= 0 ? 1 : -1;
+        const spacing = 22;
+        // wrap the belt phase into [0, spacing) so chevrons loop endlessly;
+        // the offset itself (not a dir-based branch) carries the direction,
+        // since beltPhase already grows/shrinks with the true sign of vx
+        let offset = p.beltPhase % spacing;
+        if (offset < 0) offset += spacing;
+        ctx.save();
+        ctx.beginPath();
+        roundRect(ctx, p.x, sy, p.w, p.h, 7);
+        ctx.clip();
+        ctx.fillStyle = '#0891b2'; // teal, neighboring hue to the platform's blue
+        for (let ax = p.x - spacing + offset; ax < p.x + p.w + spacing; ax += spacing){
+          const cy = sy + p.h/2;
+          ctx.beginPath();
+          ctx.moveTo(ax - dir*6, cy - 5);
+          ctx.lineTo(ax + dir*6, cy);
+          ctx.lineTo(ax - dir*6, cy + 5);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // particles
+    for (const pt of particles){
+      ctx.globalAlpha = Math.max(0, pt.life);
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, 3, 0, Math.PI*2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // player (squash & stretch)
+    const sq = player.squash || 0;
+    const w = player.w * (1 - sq*0.5);
+    const h = player.h * (1 + sq*0.5);
+    const px = player.x + (player.w - w)/2;
+    const py = player.y + (player.h - h);
+    ctx.fillStyle = '#ffd400';
+    roundRect(ctx, px, py, w, h, 9);
+    ctx.fill();
+    // simple face
+    ctx.fillStyle = '#0d1b2a';
+    ctx.beginPath();
+    ctx.arc(px + w*0.32, py + h*0.4, 2.6, 0, Math.PI*2);
+    ctx.arc(px + w*0.68, py + h*0.4, 2.6, 0, Math.PI*2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function roundRect(ctx,x,y,w,h,r){
+    ctx.beginPath();
+    ctx.moveTo(x+r,y);
+    ctx.arcTo(x+w,y,x+w,y+h,r);
+    ctx.arcTo(x+w,y+h,x,y+h,r);
+    ctx.arcTo(x,y+h,x,y,r);
+    ctx.arcTo(x,y,x+w,y,r);
+    ctx.closePath();
+  }
+
+  // ---------- loop ----------
+  function loop(t){
+    const dt = Math.min(2.2, (t - lastT) / (1000/60));
+    lastT = t;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
